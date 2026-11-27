@@ -70,3 +70,21 @@ npm run dev
 ```
 
 Now we can visit the app at `http://127.0.0.1:4200`
+
+## 3. MCP SERVER (OAuth AUTHORIZATION)
+
+The `resourceserver` module ships a minimal MCP (Streamable HTTP) server that fully supports the MCP authorization spec:
+
+* `GET /.well-known/oauth-protected-resource` (RFC 9728) — lets MCP clients discover the upstream authorization server
+* `POST /mcp` — a JSON-RPC endpoint protected by JWT bearer tokens; unauthenticated calls get `401` + `WWW-Authenticate: Bearer resource_metadata=...`
+* authserver exposes `POST /oauth/register` (RFC 7591) for dynamic client registration, so MCP clients (Claude Desktop, Cursor, ...) self-register and then use the authorization code + PKCE flow
+
+```bash
+# start both servers
+cd authserver && gradle bootRun      # http://localhost:9000
+cd resourceserver && gradle bootRun  # http://localhost:8090
+```
+
+Add the remote server `http://localhost:8090/mcp` in an MCP-capable client, sign in with the default account `user` / `password`, and you can call the `echo` and `get_messages` tools.
+
+Client flow: call `/mcp` and receive 401 → fetch protected resource metadata → fetch authorization server metadata → register dynamically → complete authorization code + PKCE login in the browser → call tools with the access token.

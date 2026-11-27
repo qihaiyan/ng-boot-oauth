@@ -11,3 +11,9 @@ spring:
       resourceserver:
         jwt:
           jwk-set-uri: http://localhost:9000/oauth2/jwks
+
+# MCP OAuth（RFC 9728）受保护资源元数据：
+# MCP 客户端通过 /.well-known/oauth-protected-resource 发现 authserver 后走授权码 + PKCE
+mcp:
+  resource: http://localhost:8090/mcp
+  authorization-server: http://localhost:9000

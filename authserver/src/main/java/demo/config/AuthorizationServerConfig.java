@@ -9,6 +9,7 @@ import demo.federation.FederatedIdentityAuthenticationSuccessHandler;
 import demo.federation.FederatedIdentityIdTokenCustomizer;
 import demo.jose.Jwks;
 import demo.web.authentication.DeviceClientAuthenticationConverter;
+import demo.web.authentication.DeviceScopeDefaultingAuthenticationConverter;
 import demo.wechat.WechatApiService;
 import demo.wechat.WechatClientAuthenticationConverter;
 import demo.wechat.WechatClientAuthenticationProvider;
@@ -27,6 +28,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.ProviderManager;
+import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.OAuth2AuthorizationServerConfiguration;
@@ -94,7 +98,12 @@ public class AuthorizationServerConfig {
         http.oauth2AuthorizationServer((authorizationServer) ->
                         authorizationServer
                                 .deviceAuthorizationEndpoint(deviceAuthorizationEndpoint ->
-                                        deviceAuthorizationEndpoint.verificationUri("/activate")
+                                        deviceAuthorizationEndpoint
+                                                .verificationUri("/activate")
+                                                // 请求未携带 scope 时，以客户端注册的 scope 作为默认值。
+                                                // 默认转换器对所有设备授权请求都会返回结果，所以本转换器必须排在它前面。
+                                                .deviceAuthorizationRequestConverters(converters ->
+                                                        converters.add(0, new DeviceScopeDefaultingAuthenticationConverter()))
                                 )
                                 .deviceVerificationEndpoint(deviceVerificationEndpoint ->
                                         deviceVerificationEndpoint.consentPage(CUSTOM_CONSENT_PAGE_URI)
@@ -126,8 +135,12 @@ public class AuthorizationServerConfig {
                 .authorizeHttpRequests(authorize ->
                         authorize
                                 .requestMatchers("/assets/**", "/login").permitAll()
+                                // RFC 7591 动态客户端注册：MCP 客户端在持有任何凭证之前就要注册，
+                                // 必须匿名可达（注册方是第三方客户端，也不会携带本站 CSRF token）
+                                .requestMatchers("/oauth/register").permitAll()
                                 .anyRequest().authenticated()
                 )
+                .csrf(csrf -> csrf.ignoringRequestMatchers("/oauth/register"))
                 .formLogin(formLogin ->
                         formLogin
                                 .loginPage("/login")
@@ -333,6 +346,18 @@ public class AuthorizationServerConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+
+        // 动态注册端点单独放宽：浏览器内运行的 MCP 客户端（如 claude.ai）需要跨域完成注册。
+        // 演示项目放开所有来源；生产环境应限定可信任来源，并对注册做频率限制或 Initial Access Token 保护。
+        // UrlBasedCorsConfigurationSource 只采用第一个匹配的规则、不做合并，
+        // 因此必须先于 "/**" 注册，否则永远不会生效。
+        CorsConfiguration registrationConfig = new CorsConfiguration();
+        registrationConfig.addAllowedOriginPattern("*");
+        registrationConfig.addAllowedHeader("*");
+        registrationConfig.addAllowedMethod("*");
+        registrationConfig.setAllowCredentials(true);
+        source.registerCorsConfiguration("/oauth/register", registrationConfig);
+
         CorsConfiguration config = new CorsConfiguration();
         config.addAllowedHeader("*");
         config.addAllowedMethod("*");
@@ -355,12 +380,20 @@ public class AuthorizationServerConfig {
     }
 
     @Bean
-    public UserDetailsService users() {
+    public UserDetailsService userDetailsService() {
         UserDetails user = User.withDefaultPasswordEncoder()
                 .username("user")
                 .password("password")
                 .roles("USER")
                 .build();
         return new InMemoryUserDetailsManager(user);
+    }
+
+    @Bean
+    public AuthenticationManager authenticationManager(UserDetailsService userDetailsService) {
+        // Spring Security 7：上下文存在多个 UserDetailsService bean 时（此处还有 wechatUserDetailsService），
+        // 全局 AuthenticationManager 不再自动装配表单登录，需显式指定用户源
+        DaoAuthenticationProvider provider = new DaoAuthenticationProvider(userDetailsService);
+        return new ProviderManager(provider);
     }
 }

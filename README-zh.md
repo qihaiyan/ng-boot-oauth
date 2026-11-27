@@ -65,3 +65,21 @@ npm run dev
 ```
 
 通过 `http://127.0.0.1:4200` 这个地址访问应用。
+
+## 3. MCP 服务（OAuth 认证）
+
+`resourceserver` 模块内置一个最小可用的 MCP（Streamable HTTP）服务器，完整支持 MCP 授权规范：
+
+* `GET /.well-known/oauth-protected-resource`（RFC 9728）：MCP 客户端据此发现上游授权服务器
+* `POST /mcp`：JSON-RPC 端点，以 JWT Bearer 令牌保护；未认证返回 `401` + `WWW-Authenticate: Bearer resource_metadata=...`
+* authserver 提供 `POST /oauth/register`（RFC 7591）动态客户端注册，MCP 客户端（Claude Desktop、Cursor 等）可自助注册后走授权码 + PKCE 流程
+
+```bash
+# 分别启动两个服务
+cd authserver && gradle bootRun      # http://localhost:9000
+cd resourceserver && gradle bootRun  # http://localhost:8090
+```
+
+在支持 MCP 的客户端中添加远程服务器 `http://localhost:8090/mcp`，使用默认账号 `user` / `password` 完成登录与授权，即可调用 `echo`、`get_messages` 两个工具。
+
+客户端完整流程：请求 `/mcp` 收到 401 → 读取受保护资源元数据 → 读取授权服务器元数据 → 动态注册客户端 → 浏览器完成授权码 + PKCE 登录 → 携带 access_token 调用工具。
